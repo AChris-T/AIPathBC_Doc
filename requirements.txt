@@ -1,0 +1,8 @@
+# CPU-only PyTorch wheels (smaller; Streamlit Cloud has no GPU)
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.15.0
+torchvision==0.29.2
+streamlit==1.68.0
+pillow==13.0.0
+pandas==3.1.2
+numpy==2.5.4

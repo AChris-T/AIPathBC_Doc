@@ -27,9 +27,9 @@ or smartphone microscope images. Predictions on such images are exploratory
 research outputs only, not clinical results. Pathologists retain final authority.
 
 Run:
-    conda activate histopath
-    pip install streamlit torch torchvision pillow pandas numpy
-    streamlit run ai_pathbc_integrated.py
+    python -m venv .venv && .venv\\Scripts\\activate
+    pip install -r requirements.txt
+    streamlit run streamlit_app.py
 """
 
 from __future__ import annotations

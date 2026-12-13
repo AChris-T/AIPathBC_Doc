@@ -67,6 +67,17 @@ PATCH_SIZE = 512
 LEVELS = ("level0", "level1", "level2")
 FIELD_NUMBERS = (1, 2)
 
+# User-facing names for the three model inputs of each field.
+LEVEL_LABELS = {
+    "level0": "Image 1",
+    "level1": "Image 2",
+    "level2": "Image 3",
+}
+
+
+def level_label(level: str) -> str:
+    return LEVEL_LABELS.get(level, level)
+
 CLASS_NAMES = {
     0: "TNBC",
     1: "Luminal",
@@ -256,8 +267,7 @@ def get_model_and_checkpoint():
     if not path.is_file():
         raise FileNotFoundError(
             f"Model checkpoint not found at:\n{path}\n\n"
-            "Edit the checkpoint path in the sidebar or copy the checkpoint "
-            "to the path shown there."
+            "Copy best_multiresolution_model.pth next to streamlit_app.py."
         )
     return load_trained_model(str(path), path.stat().st_mtime)
 
@@ -369,7 +379,6 @@ def predict_one_field(model, field_number: int) -> dict[str, Any]:
             "filename": item["filename"],
             "original_width": original_size[0],
             "original_height": original_size[1],
-            "model_input_size": f"{PATCH_SIZE} x {PATCH_SIZE}",
         })
 
     model.eval()
@@ -400,30 +409,25 @@ def predict_one_field(model, field_number: int) -> dict[str, Any]:
 def run_case_inference() -> None:
     if not all_model_inputs_present():
         st.error(
-            "Inference requires six images: Level 0, Level 1 and Level 2 "
+            "Analysis requires six images: Image 1, Image 2 and Image 3 "
             "for each of the two fields."
         )
         return
 
     if not st.session_state.level_input_acknowledged:
-        st.error(
-            "Please confirm that the six inputs are correctly matched "
-            "Level 0/1/2 images prepared in accordance with the model's "
-            "training pipeline. Do not use arbitrary magnifications or "
-            "duplicate/resized copies of one image."
-        )
+        st.error("Please confirm that each field's three images are matched.")
         return
 
     if not st.session_state.research_use_acknowledged:
-        st.error("Please acknowledge the research-only use notice.")
+        st.error("Please acknowledge the research-use statement.")
         return
 
     try:
-        with st.spinner("Loading MultiResolutionResNet50 checkpoint..."):
+        with st.spinner("Loading model..."):
             model, checkpoint = get_model_and_checkpoint()
 
         results = []
-        with st.spinner("Running model inference for the two fields..."):
+        with st.spinner("Analysing the two fields..."):
             for field_number in FIELD_NUMBERS:
                 results.append(predict_one_field(model, field_number))
 
@@ -442,11 +446,11 @@ def run_case_inference() -> None:
             ),
         }
         st.session_state.report_text = ""
-        st.success("Model inference completed for both fields.")
+        st.success("Analysis completed for both fields.")
 
     except Exception as exc:
         st.session_state.ai_results = None
-        st.error(f"Model inference failed: {exc}")
+        st.error(f"Analysis failed: {exc}")
         st.exception(exc)
 
 
@@ -529,35 +533,23 @@ def build_report() -> str:
             f"Objective magnification recorded: {field['objective_magnification']}"
         )
         for level in field["levels"]:
+            label = level_label(level["level"])
             if "filename" in level:
-                lines.append(f"  {level['level']}: {level['filename']}")
+                lines.append(f"  {label}: {level['filename']}")
             else:
-                lines.append(f"  {level['level']}: Not uploaded")
+                lines.append(f"  {label}: Not uploaded")
 
     lines.extend(["", "AI MODEL ANALYSIS", "-" * 54])
 
     results = st.session_state.ai_results
     if results:
-        lines.extend([
-            f"Architecture: {results['architecture']}",
-            f"Checkpoint: {results['checkpoint']}",
-            f"Device: {results['device']}",
-            f"Fold: {results['checkpoint_fold']}",
-            f"Epoch: {results['checkpoint_epoch']}",
-        ])
         for result in results["fields"]:
             scores = result["softmax_scores"]
             lines.extend([
                 f"Field {result['field_number']} predicted class: {result['predicted_class']}",
-                f"  TNBC softmax score: {scores['TNBC']:.6f}",
-                f"  Luminal softmax score: {scores['Luminal']:.6f}",
+                f"  TNBC score: {scores['TNBC'] * 100:.2f}%",
+                f"  Luminal score: {scores['Luminal'] * 100:.2f}%",
             ])
-        lines.append(
-            "Scores are model softmax outputs, not calibrated clinical probabilities."
-        )
-        lines.append(
-            "Field-level outputs are reported separately; no case-level aggregation was performed."
-        )
     else:
         lines.append("No model inference has been run for this case.")
 
@@ -577,8 +569,6 @@ def build_report() -> str:
         "SAFETY AND LIMITATIONS",
         "-" * 54,
         SAFETY_TEXT,
-        "Model predictions are research outputs and must not be used as a diagnosis.",
-        "Final interpretation remains the responsibility of a qualified pathologist.",
     ])
     return "\n".join(lines)
 
@@ -623,12 +613,32 @@ PAGES = [
     "7. Save and Export",
 ]
 
+PAGE_ICONS = {
+    "Home": ":material/home:",
+    "1. Case Registration": ":material/assignment_ind:",
+    "2. Image Acquisition": ":material/upload:",
+    "3. Image Review": ":material/image_search:",
+    "4. AI Model Analysis": ":material/insights:",
+    "5. Pathologist Review": ":material/rate_review:",
+    "6. Report Generation": ":material/description:",
+    "7. Save and Export": ":material/save:",
+}
+
 if "active_page" not in st.session_state:
     st.session_state.active_page = "Home"
 
+# Hide the link icon Streamlit adds beside every heading.
+st.markdown(
+    """
+    <style>
+    [data-testid="stHeaderActionElements"] { display: none; }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
 with st.sidebar:
     st.title("AI-PathBC")
-    st.caption(APP_VERSION)
     st.markdown("---")
 
     st.subheader("Navigation")
@@ -636,6 +646,7 @@ with st.sidebar:
         if st.button(
             page,
             key=f"nav_{page}",
+            icon=PAGE_ICONS[page],
             use_container_width=True,
             type="primary" if st.session_state.active_page == page else "secondary",
         ):
@@ -643,28 +654,8 @@ with st.sidebar:
             st.rerun()
 
     st.markdown("---")
-    st.subheader("Model checkpoint")
-    st.text_input(
-        "Full path to best_multiresolution_model.pth",
-        key="checkpoint_path",
-        help="Edit this path if the checkpoint is stored elsewhere.",
-    )
-
-    checkpoint_path = Path(st.session_state.checkpoint_path).expanduser()
-    if checkpoint_path.is_file():
-        st.success("Checkpoint file found")
-    else:
-        st.error("Checkpoint file not found")
-
-    st.caption(f"Device: {DEVICE}")
-    st.markdown("---")
     st.write(f"Case: {st.session_state.case['case_id']}")
     st.write(f"Images uploaded: {len(st.session_state.images)} / 6")
-
-    st.warning(
-        "Research prototype only. Microscope-image use requires validation. "
-        "Do not use outputs for clinical decisions."
-    )
 
 
 # ============================================================
@@ -672,12 +663,7 @@ with st.sidebar:
 # ============================================================
 
 st.title("AI-PathBC")
-st.subheader("Multiresolution breast histopathology analysis")
-st.caption(
-    "Streamlit research prototype | MultiResolutionResNet50 | "
-    "Pathologist-supervised workflow"
-)
-st.info(SAFETY_TEXT)
+st.subheader("Breast histopathology analysis")
 
 
 # ============================================================
@@ -690,14 +676,14 @@ if st.session_state.active_page == "Home":
     c1, c2, c3 = st.columns(3)
     c1.metric("Current case", st.session_state.case["case_id"])
     c2.metric("Images uploaded", f"{len(st.session_state.images)} / 6")
-    c3.metric("AI model", "Checkpoint found" if Path(st.session_state.checkpoint_path).is_file() else "Not found")
+    c3.metric("AI model", "Ready" if Path(st.session_state.checkpoint_path).is_file() else "Not available")
 
-    st.markdown("### Demonstration workflow")
+    st.markdown("### Workflow")
     for title, description in [
         ("1. Case registration", "Enter coded patient and specimen information."),
-        ("2. Image acquisition", "Upload two fields, each with Level 0, Level 1 and Level 2 inputs."),
+        ("2. Image acquisition", "Upload two fields, each with Image 1, Image 2 and Image 3."),
         ("3. Image review", "Inspect image previews and record image-quality observations."),
-        ("4. AI model analysis", "Load the trained checkpoint and run field-level classification."),
+        ("4. AI model analysis", "Run field-level classification."),
         ("5. Pathologist review", "Review model outputs and enter independent professional interpretation."),
         ("6. Report generation", "Generate and edit the case report."),
         ("7. Save and export", "Save images and case information locally; download JSON and TXT."),
@@ -707,7 +693,7 @@ if st.session_state.active_page == "Home":
             st.write(description)
 
     st.markdown("---")
-    st.subheader("Start a fresh demonstration case")
+    st.subheader("Start a new case")
     confirm = st.checkbox(
         "I understand that starting a new case clears the current unsaved session data."
     )
@@ -723,7 +709,7 @@ if st.session_state.active_page == "Home":
 
 elif st.session_state.active_page == "1. Case Registration":
     st.header("1. Case Registration")
-    st.info("Use fictional or coded/de-identified information only.")
+    st.caption("Use coded, de-identified information only.")
 
     case = st.session_state.case
 
@@ -782,15 +768,8 @@ elif st.session_state.active_page == "1. Case Registration":
 elif st.session_state.active_page == "2. Image Acquisition":
     st.header("2. Image Acquisition")
     st.write(
-        "For each field, upload the three corresponding model inputs: "
-        "Level 0, Level 1 and Level 2."
-    )
-
-    st.warning(
-        "Important: Level 0/1/2 refer to the three input levels used by your "
-        "trained multiresolution model. They are not interchangeable with "
-        "arbitrary 4x/10x/40x objective magnifications. Do not duplicate one "
-        "image or resize one image three times to create these inputs."
+        "For each field, upload three images of the same tissue region: "
+        "Image 1, Image 2 and Image 3."
     )
 
     for field_number in FIELD_NUMBERS:
@@ -836,9 +815,9 @@ elif st.session_state.active_page == "2. Image Acquisition":
                 uploader_key = f"upload_{key}_{st.session_state.upload_version}"
 
                 with cols[idx]:
-                    st.markdown(f"**{level.replace('level', 'Level ')}**")
+                    st.markdown(f"**{level_label(level)}**")
                     uploaded = st.file_uploader(
-                        f"Upload {level} image",
+                        f"Upload {level_label(level)}",
                         type=["png", "jpg", "jpeg", "tif", "tiff", "bmp"],
                         key=uploader_key,
                     )
@@ -855,7 +834,7 @@ elif st.session_state.active_page == "2. Image Acquisition":
                         d = stored["descriptors"]
                         st.caption(f"{d['width']} × {d['height']} px")
                         if st.button(
-                            f"Delete {level}",
+                            f"Delete {level_label(level)}",
                             key=f"delete_{key}_{st.session_state.upload_version}",
                         ):
                             delete_image(key)
@@ -868,7 +847,7 @@ elif st.session_state.active_page == "2. Image Acquisition":
                 for level in LEVELS
                 if f"field_{field_number}_{level}" in st.session_state.images
             )
-            st.progress(count / 3, text=f"{count} of 3 model inputs uploaded for Field {field_number}")
+            st.progress(count / 3, text=f"{count} of 3 images uploaded for Field {field_number}")
 
             if st.button(
                 f"Remove all images from Field {field_number}",
@@ -885,40 +864,67 @@ elif st.session_state.active_page == "2. Image Acquisition":
 
 elif st.session_state.active_page == "3. Image Review":
     st.header("3. Image Review")
-    st.caption(
-        "Basic image descriptors are technical observations only; they are not "
-        "a validated histopathology image-quality classifier."
-    )
 
     if not st.session_state.images:
-        st.info("No images uploaded yet.")
+        st.info("No images uploaded yet.", icon=":material/image_not_supported:")
     else:
         for field_number in FIELD_NUMBERS:
-            st.subheader(f"Field {field_number}")
-            cols = st.columns(3)
-            for idx, level in enumerate(LEVELS):
-                key = f"field_{field_number}_{level}"
-                item = st.session_state.images.get(key)
-                with cols[idx]:
-                    st.markdown(f"**{level.replace('level', 'Level ')}**")
-                    if item:
-                        st.image(item["image_bytes"], use_container_width=True)
-                        st.caption(item["filename"])
-                        st.write(item["descriptors"])
-                    else:
-                        st.warning("Image missing.")
+            uploaded_count = sum(
+                1 for level in LEVELS
+                if f"field_{field_number}_{level}" in st.session_state.images
+            )
+            with st.container(border=True):
+                head_left, head_right = st.columns([3, 1])
+                head_left.subheader(f":material/biotech: Field {field_number}")
+                head_right.markdown(
+                    f"<div style='text-align:right; padding-top:0.6rem;'>"
+                    f"{uploaded_count} / 3 images</div>",
+                    unsafe_allow_html=True,
+                )
+                meta = st.session_state.field_metadata[field_number]
+                st.caption(
+                    f"Source: {meta['source']}  ·  Magnification: {meta['magnification']}"
+                )
 
-    st.markdown("---")
-    st.subheader("Human image-review checklist")
-    for item in [
-        "Tissue region is visible.",
-        "Image focus is suitable for the intended review.",
-        "Illumination is reasonably even.",
-        "No severe artefact obscures the region.",
-        "The three input levels represent corresponding tissue regions.",
-        "The image inputs follow the model's training data preparation procedure.",
-    ]:
-        st.checkbox(item, key=f"reviewcheck_{item}")
+                cols = st.columns(3)
+                for idx, level in enumerate(LEVELS):
+                    key = f"field_{field_number}_{level}"
+                    item = st.session_state.images.get(key)
+                    with cols[idx]:
+                        with st.container(border=True):
+                            st.markdown(f"**{level_label(level)}**")
+                            if item:
+                                st.image(item["image_bytes"], use_container_width=True)
+                                st.caption(f":material/image: {item['filename']}")
+                                d = item["descriptors"]
+                                m1, m2 = st.columns(2)
+                                m1.metric("Resolution", f"{d['width']}×{d['height']}")
+                                m2.metric(
+                                    "Brightness", f"{d['brightness_mean']:.0f}",
+                                    help="Mean grey level (0 = black, 255 = white).",
+                                )
+                                m3, m4 = st.columns(2)
+                                m3.metric(
+                                    "Contrast", f"{d['contrast_sd']:.0f}",
+                                    help="Standard deviation of grey levels. Higher means more contrast.",
+                                )
+                                m4.metric(
+                                    "Sharpness", f"{d['sharpness_proxy']:,.0f}",
+                                    help="Laplacian variance. Higher usually means better focus.",
+                                )
+                            else:
+                                st.warning("Image missing.", icon=":material/hide_image:")
+
+    with st.container(border=True):
+        st.subheader(":material/checklist: Image review checklist")
+        for item in [
+            "Tissue region is visible.",
+            "Image focus is suitable for the intended review.",
+            "Illumination is reasonably even.",
+            "No severe artefact obscures the region.",
+            "The three images show the same tissue region.",
+        ]:
+            st.checkbox(item, key=f"reviewcheck_{item}")
 
 
 # ============================================================
@@ -929,48 +935,30 @@ elif st.session_state.active_page == "4. AI Model Analysis":
     st.header("4. AI Model Analysis")
 
     model_path = Path(st.session_state.checkpoint_path).expanduser()
-    if model_path.is_file():
-        st.success(f"Checkpoint found: {model_path}")
-    else:
-        st.error(f"Checkpoint not found: {model_path}")
-
-    st.markdown("### Model configuration")
-    st.write(
-        "- Architecture: MultiResolutionResNet50\n"
-        "- Shared ResNet50 encoder\n"
-        "- Three inputs: Level 0, Level 1 and Level 2\n"
-        "- Input size: 512 × 512 RGB\n"
-        "- Preprocessing: Resize + ToTensor\n"
-        "- Normalisation: None\n"
-        "- Class 0: TNBC\n"
-        "- Class 1: Luminal"
-    )
+    if not model_path.is_file():
+        st.error("The AI model is not available.")
 
     missing = missing_model_inputs()
     if missing:
         st.warning(
-            f"{len(missing)} of the six required inputs are missing. "
-            "Complete both fields before running inference."
+            f"{len(missing)} of the six required images are missing. "
+            "Complete both fields before running the analysis."
         )
     else:
-        st.success("All six model input images are present.")
+        st.success("All six images are present.")
 
-    st.markdown("### Required input confirmation")
+    st.markdown("### Confirmation")
     st.session_state.level_input_acknowledged = st.checkbox(
-        "I confirm that each field has three corresponding Level 0/1/2 images "
-        "prepared according to the model's training pipeline. These are not "
-        "arbitrary magnifications or copies of one image.",
+        "Each field has three images (Image 1, 2 and 3) of the same tissue region.",
         value=st.session_state.level_input_acknowledged,
     )
     st.session_state.research_use_acknowledged = st.checkbox(
-        "I understand that this model has not been validated for microscope-camera "
-        "or smartphone microscope images and that outputs are research-only, not "
-        "for diagnosis or clinical decisions.",
+        "I understand the results are for research use only, not for diagnosis.",
         value=st.session_state.research_use_acknowledged,
     )
 
     if st.button(
-        "Run MultiResolutionResNet50 analysis",
+        "Run AI analysis",
         type="primary",
         use_container_width=True,
         disabled=bool(missing) or not model_path.is_file(),
@@ -990,39 +978,26 @@ elif st.session_state.active_page == "4. AI Model Analysis":
             score2 = result["softmax_scores"]["Luminal"]
 
             c1, c2 = st.columns(2)
-            c1.metric("TNBC softmax score", f"{score1 * 100:.2f}%")
-            c2.metric("Luminal softmax score", f"{score2 * 100:.2f}%")
+            c1.metric("TNBC score", f"{score1 * 100:.2f}%")
+            c2.metric("Luminal score", f"{score2 * 100:.2f}%")
 
             st.progress(score1, text="TNBC score")
             st.progress(score2, text="Luminal score")
 
-            with st.expander("Images supplied to the model"):
+            with st.expander("Images analysed"):
+                inputs_table = pd.DataFrame([
+                    {
+                        "Image": level_label(row["level"]),
+                        "File": row["filename"],
+                        "Size (px)": f"{row['original_width']} × {row['original_height']}",
+                    }
+                    for row in result["inputs"]
+                ])
                 st.dataframe(
-                    pd.DataFrame(result["inputs"]),
+                    inputs_table,
                     use_container_width=True,
                     hide_index=True,
                 )
-
-        st.info(
-            "The outputs above are separate field-level model results. "
-            "The application does not average the two fields or generate a "
-            "case-level diagnosis. Softmax scores are not calibrated clinical probabilities."
-        )
-
-        st.caption(
-            f"Checkpoint: {results['checkpoint']} | "
-            f"Device: {results['device']} | "
-            f"Fold: {results['checkpoint_fold']} | "
-            f"Epoch: {results['checkpoint_epoch']}"
-        )
-
-    st.markdown("---")
-    st.warning(
-        "The model was developed using a particular training-image pipeline. "
-        "A successful software inference does not establish validity on "
-        "microscope-camera or smartphone-acquired fields. Complete technical "
-        "and clinical validation before any clinical use."
-    )
 
 
 # ============================================================
@@ -1079,10 +1054,6 @@ elif st.session_state.active_page == "5. Pathologist Review":
         key="review_notes",
         height=120,
         placeholder="Record comments about usability, image quality, model output presentation or workflow.",
-    )
-
-    st.caption(
-        "The model output does not replace the pathologist's independent interpretation."
     )
 
 
@@ -1181,7 +1152,4 @@ elif st.session_state.active_page == "7. Save and Export":
 # ============================================================
 
 st.markdown("---")
-st.caption(
-    f"{APP_NAME} | {APP_VERSION} | "
-    "Research prototype only | AI output requires pathologist oversight"
-)
+st.caption(f"{APP_NAME} · Research prototype, not for clinical use")
